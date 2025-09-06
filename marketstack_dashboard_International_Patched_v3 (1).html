@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Marketstack Pro Dashboard - Multi-Exchange</title>
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <style>
+    :root { --green:#4caf50; --red:#f44336; --bg1:#0f2027; --bg2:#203a43; --bg3:#2c5364; }
+    *{box-sizing:border-box}
+    body{margin:0; font-family:Inter,system-ui,Segoe UI,Roboto,Arial,sans-serif; color:#fff;
+         background:linear-gradient(135deg,var(--bg1),var(--bg2),var(--bg3)); min-height:100vh;}
+    .container{max-width:1400px; margin:0 auto; padding:20px; display:grid; grid-template-columns:300px 1fr; gap:20px}
+    .panel{background:rgba(22,22,22,.85); border:1px solid rgba(255,255,255,.08); border-radius:14px; padding:18px;
+           box-shadow:0 10px 30px rgba(0,0,0,.25); backdrop-filter:blur(6px)}
+    .header{display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; border-bottom:1px solid rgba(255,255,255,.08); padding-bottom:12px}
+    .header h1{font-size:20px; margin:0; display:flex; gap:10px; align-items:center}
+    .search-container{position:relative; margin:12px 0 18px}
+    #ticker-input{width:100%; padding:12px 14px; border-radius:10px; border:1px solid rgba(255,255,255,.15);
+                  background:rgba(255,255,255,.06); color:#fff}
+    #suggestions{position:absolute; top:108%; left:0; right:0; background:#1e1e1e; border:1px solid rgba(255,255,255,.08);
+                 border-radius:10px; overflow:hidden; display:none; z-index:30; max-height:260px; overflow-y:auto}
+    .suggestion-item{padding:10px 12px; display:flex; justify-content:space-between; gap:8px; cursor:pointer; border-bottom:1px solid rgba(255,255,255,.06)}
+    .suggestion-item:hover{background:rgba(255,255,255,.06)}
+    .suggestion-exchange{font-size:12px; opacity:.7; background:rgba(255,255,255,.1); padding:2px 6px; border-radius:4px}
+    .watchlist h3{margin:8px 0 10px; font-size:15px; opacity:.9}
+    .watchlist-item{display:grid; grid-template-columns:auto auto 1fr auto; gap:10px; align-items:center;
+                    padding:10px; background:rgba(255,255,255,.05); border-radius:10px; margin-bottom:8px}
+    .watchlist-change{font-size:12px; padding:3px 8px; border-radius:6px}
+    .pos{background:rgba(76,175,80,.18); color:var(--green)} .neg{background:rgba(244,67,54,.18); color:var(--red)}
+    .remove-btn{border:none; background:rgba(244,67,54,.25); color:#f88; padding:6px 8px; border-radius:8px; cursor:pointer}
+    .current{display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin-bottom:14px}
+    .current h2{margin:0; font-size:26px} 
+    .current .exchange{font-size:14px; opacity:.7; margin-left:8px}
+    .price{font-size:26px; font-weight:700}
+    .delta{font-size:16px; padding:4px 8px; border-radius:8px}
+    .chart-container{position:relative; margin-top:8px; margin-bottom:18px; width:100%; aspect-ratio:3/2; min-height:300px}
+    .chart-container canvas{width:100%!important; height:100%!important; display:block; max-height:100%}
+    .metrics{display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px}
+    .card{background:rgba(255,255,255,.05); border-radius:10px; padding:12px; text-align:center}
+    .card .t{opacity:.7; font-size:13px} .card .v{margin-top:6px; font-size:18px; font-weight:700}
+    .tf{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
+    .tf button{border:none; background:rgba(255,255,255,.08); color:#fff; padding:8px 12px; border-radius:10px; cursor:pointer}
+    .tf .active{background:rgba(76,175,80,.2); color:var(--green)}
+    #loading{display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:1000; align-items:center; justify-content:center; font-size:18px}
+    #error{display:none; background:rgba(244,67,54,.18); color:#ffb3b3; border:1px solid rgba(244,67,54,.35);
+           padding:10px 12px; border-radius:10px; margin-bottom:10px}
+    .api{margin-top:14px; font-size:12px; opacity:.9} .mono{font-family:ui-monospace,Consolas,monospace; word-break:break-all}
+    .exchange-filter{display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap}
+    .exchange-filter button{background:rgba(255,255,255,.08); border:none; color:#fff; padding:6px 12px; border-radius:8px; font-size:13px; cursor:pointer}
+    .exchange-filter button.active{background:rgba(76,175,80,.3)}
+    @media (max-width:1024px){ .container{grid-template-columns:1fr} }
+  </style>
+</head>
+<body>
+<div id="loading"><i class="fa-solid fa-spinner fa-spin"></i>&nbsp;Loading…</div>
+
+<div class="container">
+  <aside class="panel">
+    <div class="header">
+      <h1><i class="fa-solid fa-chart-line" style="color:var(--green)"></i> Marketstack Stocks</h1>
+    </div>
+
+    <div class="search-container">
+      <input id="ticker-input" placeholder="Search ticker (AAPL, MSFT, 7203.T, VOW.DE…)"/>
+      <div id="suggestions"></div>
+    </div>
+
+    <div class="exchange-filter" id="exchange-filters">
+      <button data-exchange="" class="active">All Exchanges</button>
+      <button data-exchange="XNAS">NASDAQ</button>
+      <button data-exchange="XNYS">NYSE</button>
+      <button data-exchange="XASE">AMEX</button>
+      <button data-exchange="XTSE">Toronto</button>
+      <button data-exchange="XLON">LSE</button>
+      <button data-exchange="XETR">XETRA</button>
+      <button data-exchange="XTKS">Tokyo</button>
+      <button data-exchange="XHKG">HKEX</button>
+      <button data-exchange="XASX">ASX</button>
+    </div>
+
+    <section class="watchlist">
+      <h3><i class="fa-solid fa-star"></i> Watchlist</h3>
+      <div id="watchlist"></div>
+    </section>
+
+    <section class="api">
+      <div>Base URL: <span class="mono">https://api.marketstack.com/v1</span></div>
+      <div>API Key: <span class="mono" id="key">—</span></div>
+      <div style="margin-top:6px; opacity:.8">Tip: override via <span class="mono">?ms_key=YOUR_KEY</span></div>
+    </section>
+  </aside>
+
+  <main class="panel">
+    <div id="error"></div>
+
+    <div class="current">
+      <div>
+        <h2 id="name">—</h2><span id="company-name" style="margin-left:8px; opacity:.9"></span>
+        <span class="exchange" id="exchange-name"></span>
+      </div>
+      <div class="price" id="price">—</div>
+      <div class="delta" id="delta"></div>
+      <canvas id="spark" style="width:120px; height:40px"></canvas>
+      <button id="add" class="tf" style="margin-left:auto"><i class="fa-solid fa-plus"></i>&nbsp;Add to Watchlist</button>
+    </div>
+
+    <div class="metrics">
+      <div class="card"><div class="t">Open</div><div class="v" id="open">—</div></div>
+      <div class="card"><div class="t">High</div><div class="v" id="high">—</div></div>
+      <div class="card"><div class="t">Low</div><div class="v" id="low">—</div></div>
+      <div class="card"><div class="t">Volume</div><div class="v" id="vol">—</div></div>
+      <div class="card"><div class="t">52W High</div><div class="v" id="hi52">—</div></div>
+      <div class="card"><div class="t">52W Low</div><div class="v" id="lo52">—</div></div>
+    </div>
+
+    <div class="tf" id="tfs">
+      <button class="active" data-tf="1D">1D</button>
+      <button data-tf="1W">1W</button>
+      <button data-tf="1M">1M</button>
+      <button data-tf="3M">3M</button>
+      <button data-tf="6M">6M</button>
+      <button data-tf="1Y">1Y</button>
+    </div>
+
+    <div class="chart-container">
+      <canvas id="chart"></canvas>
+    </div>
+  </main>
+</div>
+
+<script>
+// ===== Config =====
+const DEFAULT_KEY = 'c992d284d13ef17837474c8ed11185b1';
+const qsKey = new URLSearchParams(location.search).get('ms_key');
+const API_KEY = qsKey || localStorage.getItem('ms_key') || DEFAULT_KEY;
+const BASE = 'https://api.marketstack.com/v1';
+
+document.getElementById('key').textContent = API_KEY;
+
+// ===== Helpers =====
+// ----- International symbol helpers -----
+const EXCHANGE_ALIASES = {
+  XASX: ['.AX', '.ASX', '.AU'],
+  XNYS: ['.N'],
+  XNAS: ['.O'],
+  XTSE: ['.TO'],
+  XLON: ['.L'],
+  XETR: ['.DE'],
+  XHKG: ['.HK'],
+  XTKS: ['.T'],
+  XBOM: ['.BO'],
+  XNSE: ['.NS'],
+  XSWX: ['.SW'],
+  XJSE: ['.J'],
+  XSGO: ['.SN']
+};
+
+function parseUserQuery(q){
+  // Supports "ASX:WOW", "WOW.AX", "Woolworths Group"
+  q = q.trim();
+  if(!q) return { raw:q };
+
+  // Pattern 1: "ASX:WOW"
+  const colon = q.match(/^([A-Za-z]{2,5})\s*:\s*([A-Za-z0-9.\-]+)$/);
+  if(colon){
+    const ex = colon[1].toUpperCase();
+    const sym = colon[2].toUpperCase();
+    // Convert "ASX" -> "XASX" MIC
+    const MIC = ex === 'ASX' ? 'XASX'
+             : ex === 'LSE' ? 'XLON'
+             : ex === 'HKEX' ? 'XHKG'
+             : ex === 'TSE' ? 'XTSE'
+             : ex === 'TSEJP' ? 'XTKS'
+             : ex === 'NYSE' ? 'XNYS'
+             : ex === 'NASDAQ' ? 'XNAS'
+             : ex.startsWith('X') ? ex : ex;
+    return { raw:q, symbol:sym, mic:MIC };
+  }
+
+  // Pattern 2: "WOW.AX" style suffix
+  const dot = q.match(/^([A-Za-z0-9\-]+)\.([A-Za-z]{1,4})$/);
+  if(dot){
+    const sym = dot[1].toUpperCase();
+    const suff = dot[2].toUpperCase();
+    const mic = (suff==='AX'||suff==='ASX'||suff==='AU') ? 'XASX'
+             : (suff==='L'||suff==='LSE') ? 'XLON'
+             : (suff==='DE') ? 'XETR'
+             : (suff==='HK') ? 'XHKG'
+             : (suff==='TO') ? 'XTSE'
+             : (suff==='T') ? 'XTKS'
+             : (suff==='NS') ? 'XNSE'
+             : (suff==='BO') ? 'XBOM'
+             : (suff==='SW') ? 'XSWX'
+             : '';
+    return { raw:q, symbol:sym, mic:mic };
+  }
+
+  // Fallback: plain text (could be symbol or company name)
+  return { raw:q };
+}
+
+// Try to resolve the best symbol to query, given a user input and optional selected exchange
+async function resolveSymbol(q, selectedMic){
+  const parsed = parseUserQuery(q);
+  const wantSymbol = parsed.symbol;
+  const wantMic = parsed.mic || selectedMic || '';
+
+  // Helper to score candidates
+  function score(it){
+    let s = 0;
+    const sym = (it.symbol||'').toUpperCase();
+    const name = (it.name||'').toUpperCase();
+    const mic = it.stock_exchange?.mic || '';
+    if(wantSymbol && sym === wantSymbol) s += 5;
+    if(wantSymbol && sym.startsWith(wantSymbol)) s += 2;
+    if(parsed.raw && (name.includes(parsed.raw.toUpperCase()))) s += 3;
+    if(wantMic && mic === wantMic) s += 3;
+    return s;
+  }
+
+  // 1) Primary search with the user's raw query
+  let res1;
+  try {
+    const params = { search: parsed.raw || wantSymbol || q, limit: 25, ...(wantMic ? { exchanges: wantMic } : {}) };
+    res1 = await ms('tickers', params);
+  } catch(e){ res1 = { data: [] }; }
+  let pool = res1.data || [];
+
+  // 2) If we have a target exchange with known suffixes, also try symbol variants
+  const variants = [];
+  const base = wantSymbol || q.toUpperCase();
+  const aliases = wantMic ? (EXCHANGE_ALIASES[wantMic] || []) : [];
+  aliases.forEach(suff => variants.push(base + suff));
+
+  for(const v of variants.slice(0,3)){
+    try {
+      const extra = await ms('tickers', { search: v, limit: 10, ...(wantMic ? { exchanges: wantMic } : {}) });
+      pool = pool.concat(extra.data||[]);
+    } catch(_){}
+  }
+
+  
+  // Fallback #3: probe EOD directly for common ASX forms if search returned nothing
+  if(!pool.length){
+    const candidates = [];
+    const base = (wantSymbol || q).toUpperCase();
+    if (wantMic) {
+      candidates.push({ symbols: base, exchanges: wantMic });    // WOW + XASX
+      candidates.push({ symbols: `${wantMic}:${base}` });         // XASX:WOW
+      candidates.push({ symbols: `${base}.${wantMic}` });         // WOW.XASX
+    }
+    // Regional aliases
+    candidates.push({ symbols: `${base}.AX` });                   // WOW.AX
+    try {
+      for (const c of candidates) {
+        try {
+          const test = await ms('eod', Object.assign({ limit: 1 }, c));
+          if (test?.data?.length) {
+            // synthesize a minimal ticker record
+            pool.push({
+              symbol: c.symbols || base,
+              name: q,
+              stock_exchange: { mic: wantMic || '', acronym: wantMic || '' }
+            });
+            break;
+          }
+        } catch(_){}
+      }
+    } catch(_){}
+  }
+
+  if(!pool.length) return null;
+
+  // Rank by score and return top
+  pool.sort((a,b)=> score(b)-score(a));
+  const top = pool[0];
+  return {
+    symbol: top.symbol,
+    name: top.name,
+    mic: top.stock_exchange?.mic || '',
+    exchange: top.stock_exchange?.acronym || ''
+  };
+}
+
+const $ = (id)=>document.getElementById(id);
+function showLoading(b){ $('loading').style.display = b? 'flex':'none'; }
+function showError(msg){ const e=$('error'); e.textContent=msg; e.style.display='block'; setTimeout(()=>e.style.display='none', 6000); }
+function fmt(n){ return (n==null? '—' : '$'+Number(n).toFixed(2)); }
+function fmtVol(v){ const n=Number(v||0); if(n>=1e9) return (n/1e9).toFixed(2)+'B'; if(n>=1e6) return (n/1e6).toFixed(2)+'M'; if(n>=1e3) return (n/1e3).toFixed(2)+'K'; return String(n); }
+function sma(arr, p){ const out=[]; for(let i=0;i<arr.length;i++){ if(i<p-1){ out.push(null); continue; } let s=0; for(let j=i-p+1;j<=i;j++) s+=arr[j]; out.push(s/p);} return out; }
+function cleanXY(labels, values){ const L=[], V=[]; for(let i=0;i<values.length;i++){ const v=Number(values[i]); if(Number.isFinite(v)){ L.push(labels[i]); V.push(v);} } return {labels:L, values:V}; }
+function intradayInterval(tf){ if(tf==='1D')return'5min'; if(tf==='1W')return'30min'; if(tf==='1M')return'1hour'; return null; }
+
+// Calculate appropriate min/max for chart scaling
+function calculateScaleBounds(values, smaValues) {
+  // Combine both datasets to find overall min/max
+  const allValues = [...values, ...smaValues].filter(v => v !== null);
+  
+  if (allValues.length === 0) {
+    return { min: 0, max: 100 };
+  }
+  
+  let minVal = Math.min(...allValues);
+  let maxVal = Math.max(...allValues);
+  
+  // Handle case where all values are the same (flat line)
+  if (minVal === maxVal) {
+    minVal = minVal - minVal * 0.05; // 5% below
+    maxVal = maxVal + maxVal * 0.05; // 5% above
+  } else {
+    // Add padding to the scale (5% of the range)
+    const range = maxVal - minVal;
+    const padding = range * 0.05;
+    minVal = minVal - padding;
+    maxVal = maxVal + padding;
+  }
+  
+  return { min: minVal, max: maxVal };
+}
+
+// ===== API Wrapper (friendly messages) =====
+async function ms(endpoint, params={}){
+  showLoading(true);
+  try{
+    const res = await axios.get(`${BASE}/${endpoint}`, { params:{ access_key: API_KEY, ...params }});
+    showLoading(false);
+    if(res.data?.error){
+      const msg = res.data.error.message || 'Unknown API error';
+      const code = res.data.error.code || res.status || 0;
+      throw new Error(`${code} ${msg}`);
+    }
+    return res.data;
+  } catch(err){
+    showLoading(false);
+    const status = err?.response?.status || '';
+    const apiMsg = err?.response?.data?.error?.message || err.message;
+    let friendly = apiMsg;
+    if(String(status)==='401') friendly = '401 – Unauthorized. Check API key/plan. Intraday endpoints require a paid plan; falling back to EOD.';
+    if(String(status)==='404') friendly = '404 – Ticker not available or endpoint not found.';
+    showError(`Request failed (${endpoint}) – ${friendly}`);
+    const e = new Error(friendly); e.status=status; throw e;
+  }
+}
+
+// ===== State =====
+let current = '';
+let currentExchange = '';
+let priceChart, sparkChart;
+let watch = JSON.parse(localStorage.getItem('watch')||'[]');
+let selectedExchange = '';
+
+function saveWatch(){ localStorage.setItem('watch', JSON.stringify(watch)); }
+function renderWatch(){
+  const box = $('watchlist'); box.innerHTML='';
+  if(!watch.length){ box.innerHTML='<div style="opacity:.7;padding:8px 0">No stocks in watchlist</div>'; return; }
+  watch.forEach(item => {
+    const row = document.createElement('div');
+    row.className='watchlist-item';
+    row.innerHTML = `<div class="mono" title="${item.name||''}">${item.symbol}</div>
+                     <div class="mono" id="p-${item.symbol}">—</div>
+                     <div class="watchlist-change" id="c-${item.symbol}">—</div>
+                     <button class="remove-btn" onclick="removeWatch('${item.symbol}')"><i class="fa-solid fa-xmark"></i></button>`;
+    box.appendChild(row);
+    refreshWatch(item.symbol, item.exchange);
+  });
+}
+function addWatch(){ 
+  if(current && !watch.some(item => item.symbol === current)){ 
+    watch.push({symbol: current, exchange: currentExchange, name: $('company-name').textContent.replace(/^\s*—\s*/, '')}); 
+    saveWatch(); 
+    renderWatch(); 
+  } 
+}
+function removeWatch(sym){ 
+  watch = watch.filter(item => item.symbol !== sym); 
+  saveWatch(); 
+  renderWatch(); 
+}
+
+async function refreshWatch(sym, ex){
+  try{
+    let q=null;
+    try{ q = (await ms('intraday/latest',{symbols:sym, exchanges:ex}))?.data?.[0]||null; } catch(_){}
+    if(!q){ q = (await ms('eod/latest',{symbols:sym, exchanges:ex}))?.data?.[0]||null; }
+    if(!q) return;
+    const price = q.close ?? q.last ?? q.price;
+    const open = q.open ?? price;
+    const ch = open? ((price-open)/open*100) : 0;
+    $(`p-${sym}`).textContent = fmt(price);
+    const ce = $(`c-${sym}`);
+    ce.textContent = `${ch>=0?'+':''}${ch.toFixed(2)}%`;
+    ce.className = 'watchlist-change ' + (ch>=0? 'pos':'neg');
+  }catch(e){/* ignore */}
+}
+
+// ===== Core loaders =====
+async function loadSymbol(symOrQuery, exchange = '', knownName = ''){
+  $('error').style.display='none';
+  current = (symOrQuery||'').toUpperCase();
+  currentExchange = exchange;
+  $('name').textContent = current; $('company-name').textContent = knownName ? `— ${knownName}` : '';
+  $('exchange-name').textContent = exchange ? `(${exchange})` : '';
+
+  // (removed duplicate pre-check)
+
+  try {
+    const best = await resolveSymbol(symOrQuery || current, exchange || selectedExchange);
+    if(best){ current = best.symbol.toUpperCase(); currentExchange = best.mic; $('name').textContent = current; $('exchange-name').textContent = best.exchange ? `(${best.exchange})` : ''; $('company-name').textContent = best.name ? `— ${best.name}` : ''; }
+    else { showError('Ticker not available on Marketstack: '+current); return; }
+  } catch(e) { console.warn('resolver failed', e); }
+  await loadQuote();
+  await loadTF('1D');
+  await load52w();
+}
+
+async function loadQuote(){
+  try{
+    let q=null;
+    try{ q = (await ms('intraday/latest',{symbols:current, exchanges:currentExchange}))?.data?.[0]||null; }catch(_){}
+    if(!q){ q = (await ms('eod/latest',{symbols:current, exchanges:currentExchange}))?.data?.[0]||null; }
+    if(!q){ showError('No recent quote data'); return; }
+    const price = q.close ?? q.last ?? q.price;
+    const open = q.open ?? price;
+    const high = q.high, low = q.low, vol = q.volume;
+    $('price').textContent = fmt(price);
+    $('open').textContent = fmt(open);
+    $('high').textContent = fmt(high);
+    $('low').textContent = fmt(low);
+    $('vol').textContent = fmtVol(vol);
+
+    const d = price - open;
+    const dp = open? (d/open*100):0;
+    const delta = $('delta');
+    delta.textContent = `${d>=0?'+':''}${d.toFixed(2)} (${dp.toFixed(2)}%)`;
+    delta.className = 'delta ' + (d>=0? 'pos':'neg');
+    $('price').style.color = d>=0? 'var(--green)' : 'var(--red)';
+
+    // Sparkline: prefer intraday; fallback to recent EOD
+    let series=[];
+    try{ series = (await ms('intraday',{symbols:current, interval:'5min', limit:60, exchanges:currentExchange})).data || []; }
+    catch(_){ const eod = await ms('eod',{symbols:current, limit:20, exchanges:currentExchange}); series = (eod.data||[]).map(r=>({close:r.close})); }
+    const s = series.map(r=>r.close).filter(x=>Number.isFinite(Number(x)));
+    if(s.length){
+      if(sparkChart) sparkChart.destroy();
+      sparkChart = new Chart($('spark'), {
+        type:'line',
+        data:{ labels:Array(s.length).fill(''), datasets:[{ data:s, borderWidth:2, borderColor:(d>=0?'#4caf50':'#f44336'), fill:false, tension:.35, spanGaps:false, clip:5 }]},
+        options:{ responsive:true, maintainAspectRatio:true, aspectRatio:1.5, scales:{x:{display:false},y:{display:false}}, elements:{point:{radius:0}}, plugins:{legend:{display:false}}, animation:{duration:350} }
+      });
+    }
+  }catch(e){ console.error(e); }
+}
+
+async function loadTF(tf){
+  document.querySelectorAll('#tfs button').forEach(b=>b.classList.remove('active'));
+  document.querySelector(`#tfs button[data-tf="${tf}"]`).classList.add('active');
+
+  try{
+    let labels=[], values=[];
+    const intr = intradayInterval(tf);
+    let endpoint = intr? 'intraday':'eod';
+    let params = { symbols: current, exchanges: currentExchange };
+    if(intr){ params.interval = intr; params.limit = (tf==='1D'?150 : tf==='1W'?300 : 500); }
+    else { params.limit = (tf==='3M'?70 : tf==='6M'?140 : 280); }
+
+    let data;
+    try{ data = await ms(endpoint, params); }
+    catch(e){ if(endpoint==='intraday'){ delete params.interval; endpoint='eod'; data = await ms(endpoint, params); } else throw e; }
+
+    const rows = (data.data||[]).slice().sort((a,b)=> new Date(a.date) - new Date(b.date));
+    labels = rows.map(r => intr ? new Date(r.date).toLocaleTimeString() : new Date(r.date).toLocaleDateString());
+    values = rows.map(r => r.close);
+    const cleaned = cleanXY(labels, values);
+    labels = cleaned.labels; values = cleaned.values;
+    const sma20 = sma(values, Math.min(20, values.length));
+    
+    // Calculate appropriate bounds for the y-axis
+    const scaleBounds = calculateScaleBounds(values, sma20);
+
+    if(priceChart) priceChart.destroy();
+    const useFill = values.length>1;
+    priceChart = new Chart($('chart'), {
+      type:'line',
+      data:{ labels, datasets:[
+        { label:'Price', data:values, borderColor:'#4caf50', backgroundColor:'rgba(76,175,80,.12)', fill:useFill, tension:.1, spanGaps:false, clip:5 },
+        { label:'SMA 20', data:sma20, borderColor:'#ff9800', borderDash:[6,4], fill:false, tension:0, spanGaps:false, clip:5 }
+      ]},
+      options:{
+        responsive:true, 
+        maintainAspectRatio:true, 
+        aspectRatio:1.5,
+        scales:{ 
+          y:{ 
+            suggestedMin: scaleBounds.min,
+            suggestedMax: scaleBounds.max,
+            grid:{color:'rgba(255,255,255,.08)'}, 
+            ticks:{color:'#fff'} 
+          },
+          x:{ 
+            grid:{color:'rgba(255,255,255,.06)'}, 
+            ticks:{color:'#fff', maxTicksLimit:10} 
+          } 
+        },
+        plugins:{ legend:{ labels:{ color:'#fff' } }, tooltip:{ mode:'index', intersect:false } },
+        animation:{ duration:700, easing:'easeOutQuart' }
+      }
+    });
+  }catch(e){ console.error(e); }
+}
+
+async function load52w(){
+  try{
+    const eod = await ms('eod',{symbols:current, exchanges:currentExchange, limit:260});
+    const rows = eod.data||[];
+    if(rows.length){
+      const hi = Math.max(...rows.map(r=>r.high).filter(n=>Number.isFinite(Number(n))));
+      const lo = Math.min(...rows.map(r=>r.low).filter(n=>Number.isFinite(Number(n))));
+      $('hi52').textContent = fmt(hi);
+      $('lo52').textContent = fmt(lo);
+    } else { $('hi52').textContent='—'; $('lo52').textContent='—'; }
+  }catch(_){ $('hi52').textContent='—'; $('lo52').textContent='—'; }
+}
+
+// ===== UI =====
+$('ticker-input').addEventListener('input', (e)=>{
+  $('ticker-input').addEventListener('keydown', (ev)=>{ if(ev.key==='Enter'){ ev.preventDefault(); $('suggestions').style.display='none'; loadSymbol(($('ticker-input').value||'').trim(), selectedExchange); }});
+  const q = e.target.value.trim();
+  const sug = $('suggestions');
+  if(q.length<2){ sug.style.display='none'; sug.innerHTML=''; return; }
+  clearTimeout(window._searchTimer);
+  window._searchTimer = setTimeout(async ()=>{
+    try{
+      const params = { search:q, limit:10 };
+      if (selectedExchange) params.exchanges = selectedExchange;
+      
+      const r = await ms('tickers', params);
+      let items = (r.data||[]).filter(x=>x.symbol&&x.name);
+      if (selectedExchange) items = items.filter(x => (x.stock_exchange?.mic || '') === selectedExchange);
+      if (!items.length && selectedExchange) { try { const best = await resolveSymbol(q, selectedExchange); if (best) items = [{ symbol: best.symbol, name: best.name || q.toUpperCase(), stock_exchange: { acronym: best.exchange || 'N/A', mic: best.mic || selectedExchange } }]; } catch(_){} }
+      sug.innerHTML='';
+      if(!items.length){ sug.style.display='none'; return; }
+      items = (selectedExchange ? items.filter(x => (x.stock_exchange?.mic || '') === selectedExchange) : items);
+      items.slice(0,8).forEach(it=>{
+        const d = document.createElement('div');
+        d.className='suggestion-item';
+        d.innerHTML = `
+          <span class="mono">${it.symbol}</span>
+          <span style="display:flex; align-items:center; gap:8px">
+            <span style="opacity:.8">${it.name}</span>
+            <span class="suggestion-exchange">${it.stock_exchange?.acronym || 'N/A'}</span>
+          </span>`;
+        d.onclick = ()=>{ 
+          $('ticker-input').value=it.symbol; 
+          sug.style.display='none'; 
+          loadSymbol(it.symbol, it.stock_exchange?.mic || '', it.name || ''); 
+        };
+        sug.appendChild(d);
+      });
+      sug.style.display='block';
+    }catch(_){ sug.style.display='none'; }
+  }, 300);
+});
+
+// Exchange filter functionality
+$('exchange-filters').addEventListener('click', (e)=>{
+  if(e.target.tagName === 'BUTTON'){
+    document.querySelectorAll('#exchange-filters button').forEach(b => b.classList.remove('active'));
+    e.target.classList.add('active');
+    selectedExchange = e.target.dataset.exchange;
+    // Clear suggestions immediately and refocus
+    $('suggestions').style.display='none'; $('suggestions').innerHTML=''; $('ticker-input').focus();
+    // Trigger search again with the new exchange filter
+    const q = $('ticker-input').value.trim();
+    if(q.length >= 2){
+      const event = new Event('input', { bubbles: true });
+      $('ticker-input').dispatchEvent(event);
+    }
+  }
+});
+
+document.addEventListener('click', (e)=>{ if(!e.target.closest('.search-container')) $('suggestions').style.display='none'; });
+$('add').addEventListener('click', addWatch);
+$('tfs').addEventListener('click', (e)=>{ if(e.target.tagName==='BUTTON') loadTF(e.target.dataset.tf); });
+
+// ===== Init =====
+renderWatch();
+if(watch.length){ 
+  loadSymbol(watch[0].symbol, watch[0].exchange); 
+} else { 
+  loadSymbol('AAPL'); 
+}
+setInterval(()=>{ if(current) loadQuote(); watch.forEach(item => refreshWatch(item.symbol, item.exchange)); }, 60*1000);
+</script>
+</body>
+</html>
